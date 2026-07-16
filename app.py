@@ -1,4 +1,5 @@
 """Streamlit UI for the Compliance Advisory & Triage Agent (Project 06)."""
+import hashlib
 import html
 import re
 from datetime import datetime
@@ -57,6 +58,50 @@ else:
         "n/a": {"dot": "#898781", "text": "#52514e", "bg": "rgba(137,135,129,0.14)", "label": "N/A"},
     }
 
+# --- Categorical palette (identity coding for topics/citations, KPI accents) -----
+# 8-hue order validated for CVD/contrast as a set; kept deliberately distinct from
+# the status palette above so a topic chip is never mistaken for a stakes/review
+# badge. Assignment is a stable hash of the label, not display order, so the same
+# topic/clause prefix always gets the same hue across reruns.
+_CATEGORY_ORDER = ["blue", "green", "magenta", "yellow", "aqua", "orange", "violet", "red"]
+_CATEGORY_ACCENT = {
+    "blue": "#3987e5" if _DARK else "#2a78d6",
+    "green": "#008300",
+    "magenta": "#d55181" if _DARK else "#e87ba4",
+    "yellow": "#c98500" if _DARK else "#eda100",
+    "aqua": "#199e70" if _DARK else "#1baf7a",
+    "orange": "#d95926" if _DARK else "#eb6834",
+    "violet": "#9085e9" if _DARK else "#4a3aa7",
+    "red": "#e66767" if _DARK else "#e34948",
+}
+if _DARK:
+    _CATEGORY_CHIP_STYLE = {
+        "blue": {"text": "#7fb2ea", "bg": "rgba(57,135,229,0.22)"},
+        "green": {"text": "#4ade4a", "bg": "rgba(0,131,0,0.22)"},
+        "magenta": {"text": "#f5a8c9", "bg": "rgba(213,81,129,0.22)"},
+        "yellow": {"text": "#f0c04d", "bg": "rgba(201,133,0,0.22)"},
+        "aqua": {"text": "#5fe0b5", "bg": "rgba(25,158,112,0.22)"},
+        "orange": {"text": "#ff9d6e", "bg": "rgba(217,89,38,0.22)"},
+        "violet": {"text": "#b9b2f0", "bg": "rgba(144,133,233,0.22)"},
+        "red": {"text": "#ff9b9a", "bg": "rgba(230,103,103,0.22)"},
+    }
+else:
+    _CATEGORY_CHIP_STYLE = {
+        "blue": {"text": "#1c5cab", "bg": "rgba(42,120,214,0.12)"},
+        "green": {"text": "#0a6b0a", "bg": "rgba(0,131,0,0.10)"},
+        "magenta": {"text": "#a8447a", "bg": "rgba(232,123,164,0.16)"},
+        "yellow": {"text": "#8a6300", "bg": "rgba(237,161,0,0.16)"},
+        "aqua": {"text": "#0f7a56", "bg": "rgba(27,175,122,0.14)"},
+        "orange": {"text": "#a8481f", "bg": "rgba(235,104,52,0.14)"},
+        "violet": {"text": "#4a3aa7", "bg": "rgba(74,58,167,0.12)"},
+        "red": {"text": "#a8302f", "bg": "rgba(227,73,72,0.14)"},
+    }
+
+
+def _category_slot(key: str) -> str:
+    idx = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16) % len(_CATEGORY_ORDER)
+    return _CATEGORY_ORDER[idx]
+
 
 def _badge(label: str, style: dict) -> str:
     return (
@@ -65,7 +110,13 @@ def _badge(label: str, style: dict) -> str:
     )
 
 
-def _chip(text: str) -> str:
+def _chip(text: str, category_key: str | None = None) -> str:
+    if category_key is not None:
+        style = _CATEGORY_CHIP_STYLE[_category_slot(category_key)]
+        return (
+            f'<span class="gr-chip" style="background:{style["bg"]};color:{style["text"]};">'
+            f'{html.escape(text)}</span>'
+        )
     return f'<span class="gr-chip">{html.escape(text)}</span>'
 
 
@@ -74,6 +125,14 @@ def _meter(value: float) -> str:
     return (
         '<div class="gr-meter"><div class="gr-meter-fill" style="width:{pct}%;"></div></div>'
         .format(pct=pct)
+    )
+
+
+def _kpi_tile(label: str, value: str, accent: str) -> str:
+    return (
+        f'<div class="gr-kpi" style="border-left:3px solid {accent};">'
+        f'<div class="label">{html.escape(label)}</div>'
+        f'<div class="value">{html.escape(str(value))}</div></div>'
     )
 
 
@@ -227,7 +286,7 @@ with tab_ask:
                 stakes_style = _STAKES_STYLE.get(record["stakes"], _STAKES_STYLE["medium"])
                 badges_html = (
                     _badge(record["stakes"].upper(), stakes_style)
-                    + " " + _chip(record["topic"])
+                    + " " + _chip(record["topic"], category_key=record["topic"])
                     + " " + _chip("in corpus: yes" if record["in_corpus"] else "in corpus: no")
                 )
                 st.markdown(badges_html, unsafe_allow_html=True)
@@ -240,7 +299,9 @@ with tab_ask:
 
                 if record["citations"]:
                     st.markdown(
-                        "**Citations:** " + "".join(_chip(c) for c in record["citations"]),
+                        "**Citations:** " + "".join(
+                            _chip(c, category_key=c.split("-")[0]) for c in record["citations"]
+                        ),
                         unsafe_allow_html=True,
                     )
 
@@ -263,7 +324,8 @@ with tab_ask:
                     st.write(f"Agent turns: {record['agent_turns']} · Tool calls: {record['tool_calls']}")
                     for c in record["retrieved_clauses"]:
                         st.markdown(
-                            _chip(c["clause_id"]) + f'<strong>{html.escape(c["title"])}</strong>'
+                            _chip(c["clause_id"], category_key=c["clause_id"].split("-")[0])
+                            + f'<strong>{html.escape(c["title"])}</strong>'
                             + _meter(c["score"])
                             + f'<span style="font-size:.85rem;color:{_EXCERPT_TEXT};">{html.escape(c["text"][:200])}...</span>',
                             unsafe_allow_html=True,
@@ -280,17 +342,13 @@ with tab_audit:
         n_pending = sum(1 for r in records if r["human_review_status"] == "pending")
         avg_conf = sum(r["confidence"] or 0 for r in records) / n
 
-        st.markdown(
-            f"""
-            <div class="gr-kpi-row">
-                <div class="gr-kpi"><div class="label">Total queries</div><div class="value">{n}</div></div>
-                <div class="gr-kpi"><div class="label">Escalation rate</div><div class="value">{n_escalated / n:.0%}</div></div>
-                <div class="gr-kpi"><div class="label">Pending review</div><div class="value">{n_pending}</div></div>
-                <div class="gr-kpi"><div class="label">Avg confidence</div><div class="value">{avg_conf:.2f}</div></div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        audit_tiles = "".join([
+            _kpi_tile("Total queries", str(n), _CATEGORY_ACCENT["blue"]),
+            _kpi_tile("Escalation rate", f"{n_escalated / n:.0%}", _CATEGORY_ACCENT["orange"]),
+            _kpi_tile("Pending review", str(n_pending), _CATEGORY_ACCENT["yellow"]),
+            _kpi_tile("Avg confidence", f"{avg_conf:.2f}", _CATEGORY_ACCENT["aqua"]),
+        ])
+        st.markdown(f'<div class="gr-kpi-row">{audit_tiles}</div>', unsafe_allow_html=True)
 
         for r in records:
             stakes_style = _STAKES_STYLE.get(r["stakes"], _STAKES_STYLE["medium"])
@@ -306,7 +364,12 @@ with tab_audit:
                 st.write(f"**Confidence:** {r['confidence']} · **In corpus:** {bool(r['in_corpus'])}")
                 st.write(f"**Escalated:** {bool(r['escalated'])} — {r['escalation_reason'] or ''}")
                 if r["citations"]:
-                    st.markdown("**Citations:** " + "".join(_chip(c) for c in r["citations"]), unsafe_allow_html=True)
+                    st.markdown(
+                        "**Citations:** " + "".join(
+                            _chip(c, category_key=c.split("-")[0]) for c in r["citations"]
+                        ),
+                        unsafe_allow_html=True,
+                    )
                 else:
                     st.write("**Citations:** none")
                 st.write("**Answer:**")
@@ -339,17 +402,17 @@ with tab_eval:
         )
 
         kpi_items = [
-            ("Scenarios passed", summary.get("Scenarios passed", "—")),
-            ("Avg response time", summary.get("Avg response time", "—")),
-            ("Escalation rate", summary.get("Escalation rate", "—")),
-            ("Citation rate", summary.get("Citation rate", "—")),
-            ("Retrieval-tool rate", summary.get("Retrieval-tool-invoked rate (trace check)", "—")),
+            ("Scenarios passed", summary.get("Scenarios passed", "—"), _CATEGORY_ACCENT["green"]),
+            ("Avg response time", summary.get("Avg response time", "—"), _CATEGORY_ACCENT["blue"]),
+            ("Escalation rate", summary.get("Escalation rate", "—"), _CATEGORY_ACCENT["orange"]),
+            ("Citation rate", summary.get("Citation rate", "—"), _CATEGORY_ACCENT["violet"]),
+            (
+                "Retrieval-tool rate",
+                summary.get("Retrieval-tool-invoked rate (trace check)", "—"),
+                _CATEGORY_ACCENT["aqua"],
+            ),
         ]
-        tiles = "".join(
-            f'<div class="gr-kpi"><div class="label">{html.escape(label)}</div>'
-            f'<div class="value">{html.escape(str(value))}</div></div>'
-            for label, value in kpi_items
-        )
+        tiles = "".join(_kpi_tile(label, value, accent) for label, value, accent in kpi_items)
         st.markdown(f'<div class="gr-kpi-row">{tiles}</div>', unsafe_allow_html=True)
 
         if parsed["scenarios"]:
