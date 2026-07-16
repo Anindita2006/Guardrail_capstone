@@ -11,6 +11,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# Windows consoles default stdout to cp1252, which can't encode characters the LLM
+# sometimes generates (e.g. non-breaking hyphens). Force UTF-8 with replacement so a
+# console-encoding gap never crashes the eval run itself.
+if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 from eval.scenarios import FAIRNESS_SCENARIO, SCENARIOS
 from src.agent import run_agent
 
